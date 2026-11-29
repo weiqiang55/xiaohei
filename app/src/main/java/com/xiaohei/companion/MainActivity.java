@@ -56,9 +56,30 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         sr.setRecognitionListener(this);
         refreshGrow();
         if (LlmClient.key(this).isEmpty()) showSettings();
+        checkSpeech();
+    }
+
+    /** 语音自检：本机有没有识别服务 + 麦克风权限 */
+    private void checkSpeech() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status("⚠ 本机没有语音识别服务，语音暂不可用（打字对话正常）");
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            status("请先允许麦克风权限，语音功能才会生效");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == REQ_MIC) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                status("麦克风权限已允许，可以喊\"小黑\"了");
+            } else {
+                status("⚠ 未允许麦克风：请到 系统设置→应用管理→小黑→权限 里开启");
+            }
         }
     }
 
@@ -337,19 +358,34 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
 
     @Override
     public void onError(int error) {
+        String why = errName(error);
         if (pttActive) {
             pttActive = false;
-            status("没听清，再试一次");
+            status("语音识别失败：" + why);
             return;
         }
         if (handsFree) {
-            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                ui.postDelayed(() -> restartIfFree(), 1000);
-            } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                statusText.setText("⚠ 请在系统设置里给小黑麦克风权限");
-            } else {
-                restartIfFree();  // 静默重开，不打扰
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                status("⚠ 缺少麦克风权限：请到 系统设置→应用管理→小黑→权限 里开启");
+                return;
             }
+            status("（语音：" + why + "，自动重试中）");
+            ui.postDelayed(() -> restartIfFree(), 1200);
+        }
+    }
+
+    private String errName(int e) {
+        switch (e) {
+            case SpeechRecognizer.ERROR_AUDIO: return "录音出错";
+            case SpeechRecognizer.ERROR_CLIENT: return "客户端错误";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "缺少麦克风权限";
+            case SpeechRecognizer.ERROR_NETWORK: return "网络错误";
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "网络超时";
+            case SpeechRecognizer.ERROR_NO_MATCH: return "没听清你说的话";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "引擎忙";
+            case SpeechRecognizer.ERROR_SERVER: return "识别服务器错误";
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "没检测到说话声";
+            default: return "错误码" + e;
         }
     }
 
