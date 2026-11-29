@@ -132,13 +132,21 @@ public class MemoryStore {
     }
 
     // ---------- 亲密度 ----------
+    private static JSONObject relationshipDefault() {
+        try {
+            return new JSONObject("{\"interactions\":0}");
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
     private static synchronized int interactions(Context c) {
-        return load(c, "relationship.json", new JSONObject("{\"interactions\":0}"))
+        return load(c, "relationship.json", relationshipDefault())
                 .optInt("interactions", 0);
     }
 
     public static synchronized void addInteraction(Context c) {
-        JSONObject r = load(c, "relationship.json", new JSONObject("{\"interactions\":0}"));
+        JSONObject r = load(c, "relationship.json", relationshipDefault());
         try {
             r.put("interactions", r.optInt("interactions", 0) + 1);
         } catch (Exception ignored) { }
