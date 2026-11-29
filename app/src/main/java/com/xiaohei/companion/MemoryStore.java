@@ -174,22 +174,71 @@ public class MemoryStore {
 
     // ---------- 记忆提取（后台线程调用） ----------
     public static void learnFrom(Context c, String userText, String replyText) {
+        // 1. 本地即时提取：自我介绍类信息 100% 能记住，不依赖大模型
+        localExtract(c, userText);
+        // 2. LLM 深度提取（失败重试一次，失败原因写入 learn_status 可查）
         try {
             String prompt = "从下面这段对话中，提取关于『用户』的值得长期记住的稳定信息"
                     + "（喜好、习惯、身份、经历、性格、目标等）。只提取新的、确定的信息，"
                     + "不要提取闲聊内容。输出 JSON 字符串数组，例如 [\"用户喜欢跑步\"]。"
-                    + "如果没有值得记的，输出 []。只输出 JSON，不要其他文字。\n\n"
+                    + "如果没有值得记的，输出 []。只输出 JSON 数组，不要其他文字。\n\n"
                     + "用户：" + userText + "\n小黑：" + replyText;
-            String raw = LlmClient.postRaw(c, LlmClient.base(c) + "/chat/completions",
-                    LlmClient.key(c), chatBody(LlmClient.model(c), prompt, 0.2, 300));
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("\\[.*\\]", java.util.regex.Pattern.DOTALL).matcher(raw);
-            if (!m.find()) return;
-            JSONArray arr = new JSONArray(m.group(0));
-            for (int i = 0; i < arr.length(); i++) {
-                String s = arr.optString(i, "").trim();
-                if (!s.isEmpty()) addFact(c, s);
+            String raw = null;
+            for (int attempt = 0; attempt < 2 && raw == null; attempt++) {
+                try {
+                    raw = LlmClient.postRaw(c, LlmClient.base(c) + "/chat/completions",
+                            LlmClient.key(c), chatBody(LlmClient.model(c), prompt, 0.2, 300));
+                } catch (Exception e) {
+                    if (attempt == 1) throw e;
+                }
             }
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\\[[^\\[\\]]*\\]", java.util.regex.Pattern.DOTALL).matcher(raw);
+            int saved = 0;
+            if (m.find()) {
+                JSONArray arr = new JSONArray(m.group(0));
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim();
+                    if (!s.isEmpty()) { addFact(c, s); saved++; }
+                }
+            }
+            LlmClient.prefs(c).edit().putString("learn_status",
+                    "ok:" + saved).apply();
+        } catch (Exception e) {
+            LlmClient.prefs(c).edit().putString("learn_status",
+                    "err:" + e.getMessage()).apply();
+        }
+    }
+
+    /** 本地正则提取：姓名 / 喜欢 / 职业 / 居住地等高频自我介绍 */
+    private static void localExtract(Context c, String t) {
+        if (t == null || t.length() < 2) return;
+        try {
+            java.util.regex.Matcher m;
+            m = java.util.regex.Pattern
+                    .compile("我(?:叫|的名字(?:是|叫))([\\u4e00-\\u9fa5A-Za-z0-9]{1,8})")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户名叫" + m.group(1));
+
+            m = java.util.regex.Pattern
+                    .compile("(?:我喜欢|我爱|我爱好)([^。！？，,.!?\\s]{1,15})")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户喜欢" + m.group(1));
+
+            m = java.util.regex.Pattern
+                    .compile("(?:我是做|我在做|我的工作是)([^。！？，,.!?\\s]{1,15})")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户的工作：" + m.group(1));
+
+            m = java.util.regex.Pattern
+                    .compile("我在([^。！？，,.!?\\s]{1,10})工作")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户在" + m.group(1) + "工作");
+
+            m = java.util.regex.Pattern
+                    .compile("我(?:住在|家在)([^。！？，,.!?\\s]{1,12})")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户住在" + m.group(1));
         } catch (Exception ignored) { }
     }
 
