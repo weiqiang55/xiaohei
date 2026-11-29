@@ -1,0 +1,205 @@
+package com.xiaohei.companion;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * 养成系统：长期档案 profile.json / 对话流水 memory.jsonl / 亲密度 relationship.json
+ * 全部存在手机内部存储，App 卸载才消失。
+ */
+public class MemoryStore {
+
+    private static final int[][] LEVELS = {
+            {1, 0}, {5, 1}, {15, 2}, {30, 3}, {60, 4}, {100, 5}, {200, 6}
+    };
+    private static final String[] TITLES = {
+            "初识", "熟悉", "朋友", "好友", "挚友", "知己", "灵魂伴侣"
+    };
+
+    private static File dir(Context c) {
+        File d = new File(c.getFilesDir(), "data");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private static File file(Context c, String name) {
+        return new File(dir(c), name);
+    }
+
+    // ---------- 通用 JSON 读写 ----------
+    private static synchronized JSONObject load(Context c, String name, JSONObject def) {
+        try {
+            File f = file(c, name);
+            if (f.exists()) return new JSONObject(readAll(f));
+        } catch (Exception ignored) { }
+        return def;
+    }
+
+    private static synchronized void save(Context c, String name, JSONObject obj) {
+        try {
+            FileWriter w = new FileWriter(file(c, name));
+            w.write(obj.toString());
+            w.close();
+        } catch (Exception ignored) { }
+    }
+
+    private static String readAll(File f) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        BufferedReader r = new BufferedReader(new FileReader(f));
+        String line;
+        while ((line = r.readLine()) != null) sb.append(line);
+        r.close();
+        return sb.toString();
+    }
+
+    // ---------- 长期档案 ----------
+    public static synchronized JSONArray facts(Context c) {
+        try {
+            return load(c, "profile.json", new JSONObject("{\"facts\":[]}")).getJSONArray("facts");
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static synchronized int factsCount(Context c) {
+        return facts(c).length();
+    }
+
+    public static synchronized void addFact(Context c, String fact) {
+        try {
+            JSONObject p = load(c, "profile.json", new JSONObject("{\"facts\":[]}"));
+            JSONArray arr = p.optJSONArray("facts");
+            if (arr == null) arr = new JSONArray();
+            // 去重
+            for (int i = 0; i < arr.length(); i++) {
+                if (arr.getString(i).equals(fact)) return;
+            }
+            arr.put(fact);
+            while (arr.length() > 100) { // 最多 100 条
+                JSONArray n = new JSONArray();
+                for (int i = arr.length() - 100; i < arr.length(); i++) n.put(arr.get(i));
+                arr = n;
+            }
+            p.put("facts", arr);
+            p.put("updated_at", now());
+            save(c, "profile.json", p);
+        } catch (Exception ignored) { }
+    }
+
+    // ---------- 对话流水 ----------
+    public static synchronized void appendMemory(Context c, String role, String text) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ts", now());
+            o.put("role", role);
+            o.put("text", text);
+            FileWriter w = new FileWriter(file(c, "memory.jsonl"), true);
+            w.write(o.toString() + "\n");
+            w.close();
+        } catch (Exception ignored) { }
+    }
+
+    /** 最近 n 轮对话（user/assistant 交替），用于上下文 */
+    public static synchronized JSONArray recentHistory(Context c, int n) {
+        JSONArray out = new JSONArray();
+        try {
+            File f = file(c, "memory.jsonl");
+            if (!f.exists()) return out;
+            String[] lines = readAll(f).split("\n");
+            int start = Math.max(0, lines.length - n * 2);
+            for (int i = start; i < lines.length; i++) {
+                try {
+                    JSONObject o = new JSONObject(lines[i].trim());
+                    if (o.optString("role").equals("user") || o.optString("role").equals("assistant")) {
+                        out.put(new JSONObject()
+                                .put("role", o.getString("role"))
+                                .put("content", o.getString("text")));
+                    }
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    // ---------- 亲密度 ----------
+    private static synchronized int interactions(Context c) {
+        return load(c, "relationship.json", new JSONObject("{\"interactions\":0}"))
+                .optInt("interactions", 0);
+    }
+
+    public static synchronized void addInteraction(Context c) {
+        JSONObject r = load(c, "relationship.json", new JSONObject("{\"interactions\":0}"));
+        try {
+            r.put("interactions", r.optInt("interactions", 0) + 1);
+        } catch (Exception ignored) { }
+        save(c, "relationship.json", r);
+    }
+
+    /** 等级与称号 */
+    public static int level(Context c) {
+        int n = interactions(c);
+        int lv = 1;
+        for (int[] L : LEVELS) if (n >= L[0]) lv = L[1] + 1;
+        return lv;
+    }
+
+    public static String title(Context c) {
+        int n = interactions(c);
+        String t = TITLES[0];
+        for (int[] L : LEVELS) if (n >= L[0]) t = TITLES[L[1]];
+        return t;
+    }
+
+    public static int count(Context c) {
+        return interactions(c);
+    }
+
+    // ---------- 记忆提取（后台线程调用） ----------
+    public static void learnFrom(Context c, String userText, String replyText) {
+        try {
+            String prompt = "从下面这段对话中，提取关于『用户』的值得长期记住的稳定信息"
+                    + "（喜好、习惯、身份、经历、性格、目标等）。只提取新的、确定的信息，"
+                    + "不要提取闲聊内容。输出 JSON 字符串数组，例如 [\"用户喜欢跑步\"]。"
+                    + "如果没有值得记的，输出 []。只输出 JSON，不要其他文字。\n\n"
+                    + "用户：" + userText + "\n小黑：" + replyText;
+            String raw = LlmClient.postRaw(c, LlmClient.base(c) + "/chat/completions",
+                    LlmClient.key(c), chatBody(LlmClient.model(c), prompt, 0.2, 300));
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\\[.*\\]", java.util.regex.Pattern.DOTALL).matcher(raw);
+            if (!m.find()) return;
+            JSONArray arr = new JSONArray(m.group(0));
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i, "").trim();
+                if (!s.isEmpty()) addFact(c, s);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static JSONObject chatBody(String model, String content, double temp, int maxTokens) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("model", model);
+            body.put("temperature", temp);
+            body.put("max_tokens", maxTokens);
+            body.put("messages", new JSONArray()
+                    .put(new JSONObject().put("role", "user").put("content", content)));
+            return body;
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static String now() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(new Date());
+    }
+}
