@@ -23,8 +23,12 @@ public class LlmClient {
         return c.getSharedPreferences("config", Context.MODE_PRIVATE);
     }
 
+    /** 大模型配置已固化：智谱 glm-4-flash（免费），只需填 API 密钥 */
+    public static final String BASE = "https://open.bigmodel.cn/api/paas/v4";
+    public static final String MODEL = "glm-4-flash";
+
     public static String base(Context c) {
-        return prefs(c).getString("base_url", "https://api.deepseek.com/v1").replaceAll("/+$", "");
+        return BASE;
     }
 
     public static String key(Context c) {
@@ -32,7 +36,7 @@ public class LlmClient {
     }
 
     public static String model(Context c) {
-        return prefs(c).getString("model", "deepseek-chat");
+        return MODEL;
     }
 
     /** 组装系统提示（人设 + 等级 + 长期档案） */
