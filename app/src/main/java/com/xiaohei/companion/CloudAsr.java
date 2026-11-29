@@ -81,13 +81,12 @@ public class CloudAsr {
     // ================= 识别 =================
     /** pcm：16k 采样率、单声道、16bit 原始音频 */
     public static String recognize(Context c, byte[] pcm) throws Exception {
-        byte[] wav = pcmToWav(pcm, RATE);
         JSONObject body = new JSONObject();
-        body.put("format", "wav");
+        body.put("format", "pcm");
         body.put("rate", RATE);
         body.put("channel", 1);
         body.put("len", pcm.length);
-        body.put("speech", Base64.encodeToString(wav, Base64.NO_WRAP));
+        body.put("speech", Base64.encodeToString(pcm, Base64.NO_WRAP));
         body.put("token", token(c));
         body.put("cuid", "xiaohei-" + android.os.Build.MODEL);
         body.put("dev_pid", 1537); // 中文普通话（带标点）
@@ -101,11 +100,13 @@ public class CloudAsr {
 
     private static String errMsg(int no, String raw) {
         switch (no) {
-            case 3300: return "百度参数错误(3300)";
+            case 3300:
+                // 参数错误也可能因未领取资源/无权限，附上原始返回便于确诊
+                return "百度参数错误(3300)：" + raw;
             case 3301: return "音频质量差，没听清(3301)";
             case 3302: return "百度鉴权失败，检查 API Key / Secret Key(3302)";
             case 3303: return "百度服务器繁忙(3303)，稍后再试";
-            case 3304: return "超出限额，免费额度可能已用完(3304)";
+            case 3304: return "超出限额或服务未开通(3304)：请到百度控制台确认已领取『短语音识别』免费资源";
             case 3305: return "音频太长(3305)";
             default: return "百度语音错误" + no + "：" + raw;
         }
