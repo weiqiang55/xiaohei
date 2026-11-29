@@ -25,16 +25,16 @@ public class CloudAsr {
 
     public interface Callback {
         void onText(String text);   // 识别出的文字（后台线程回调）
-        void onError(String msg);   // 出错/提示信息（后台线程回调）
+        void onError(String msg);   // 出错信息（后台线程回调）
+        void onInfo(String msg);    // 过程提示：开始听/没听清等（后台线程回调）
     }
 
     private static final int RATE = 16000;
-    /** 静音判定阈值（16bit RMS）：环境吵误触发就调大，叫不醒就调小 */
-    public static int THRESHOLD = 2200;
     private static final int CHUNK = 1600;          // 每块 100ms
     private static final int PRE_CHUNKS = 5;        // 预录 0.5s，防丢字头
     private static final int SILENCE_CHUNKS = 12;   // 静音 1.2s 判定说完
     private static final int MAX_CHUNKS = 150;      // 单段最长 15s
+    private static final int CAL_CHUNKS = 20;       // 启动后前 2 秒校准环境底噪
 
     private static Thread thread;
     private static volatile boolean running = false;
@@ -252,38 +252,48 @@ public class CloudAsr {
         }
     }
 
-    /** 免按键：能量 VAD，说话自动分段识别，每段回调一次 */
+    /** 免按键：自适应底噪 VAD，说话自动分段识别，每段回调一次 */
     private static void captureLoop(AudioRecord rec, Context c, Callback cb) {
         ArrayDeque<byte[]> pre = new ArrayDeque<>();
         ByteArrayOutputStream seg = new ByteArrayOutputStream();
         boolean inSpeech = false;
         int silence = 0, spoken = 0;
         byte[] buf = new byte[CHUNK * 2];
+
+        // 自适应底噪：启动后先采约 2 秒环境音做基准，之后静音期间缓慢跟踪
+        double noise = 300;
+        int cal = 0;
         while (running) {
             int n = rec.read(buf, 0, buf.length);
             if (n <= 0) continue;
-            long sum = 0;
-            for (int i = 0; i + 1 < n; i += 2) {
-                short v = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
-                sum += (long) v * v;
+            double rms = rmsOf(buf, n);
+
+            if (cal < CAL_CHUNKS) {          // 校准期：只记录环境音，不触发
+                noise = (noise * cal + rms) / (cal + 1);
+                cal++;
+                continue;
             }
-            double rms = Math.sqrt(sum / Math.max(1, n / 2.0));
+
+            // 阈值 = 底噪的 3 倍，但至少 600：兼顾安静与嘈杂环境
+            double threshold = Math.max(600, noise * 3.0);
 
             if (!inSpeech) {
+                noise = noise * 0.98 + rms * 0.02;   // 静音时缓慢跟踪底噪
                 pre.addLast(buf.clone());
                 if (pre.size() > PRE_CHUNKS) pre.removeFirst();
-                if (rms > THRESHOLD) {
+                if (rms > threshold) {
                     inSpeech = true;
                     silence = 0;
                     spoken = 0;
                     seg.reset();
                     for (byte[] b : pre) seg.write(b, 0, b.length);
                     pre.clear();
+                    cb.onInfo("正在听你说…");
                 }
             } else {
                 seg.write(buf, 0, n);
                 spoken++;
-                if (rms > THRESHOLD) silence = 0; else silence++;
+                if (rms > threshold * 0.8) silence = 0; else silence++;
                 if (silence >= SILENCE_CHUNKS || spoken >= MAX_CHUNKS) {
                     inSpeech = false;
                     byte[] data = seg.toByteArray();
@@ -292,6 +302,7 @@ public class CloudAsr {
                         try {
                             String text = recognize(c, data);
                             if (!text.isEmpty()) cb.onText(text);
+                            else cb.onInfo("（没听清，再大声一点）");
                         } catch (Exception e) {
                             cb.onError(e.getMessage());
                             try { Thread.sleep(2000); } catch (InterruptedException ie) { }
@@ -300,5 +311,15 @@ public class CloudAsr {
                 }
             }
         }
+    }
+
+    /** 计算 16bit PCM 的 RMS 音量 */
+    private static double rmsOf(byte[] buf, int n) {
+        long sum = 0;
+        for (int i = 0; i + 1 < n; i += 2) {
+            short v = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+            sum += (long) v * v;
+        }
+        return Math.sqrt(sum / Math.max(1, n / 2.0));
     }
 }
