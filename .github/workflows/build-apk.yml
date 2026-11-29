@@ -17,15 +17,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: 手动安装 Android SDK
-        run: |
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/clt.zip
-          mkdir -p $HOME/android-sdk/cmdline-tools
-          unzip -q /tmp/clt.zip -d /tmp/clt
-          mv /tmp/clt/cmdline-tools $HOME/android-sdk/cmdline-tools/latest
-          echo "ANDROID_HOME=$HOME/android-sdk" >> $GITHUB_ENV
-          yes | $HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-
       - name: 安装 Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
