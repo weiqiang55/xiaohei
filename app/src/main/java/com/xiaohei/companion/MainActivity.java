@@ -44,8 +44,30 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     private long activeUntil = 0;
     private String lastErr = "";    // 最近一次语音识别错误（留在状态栏）
     private String lastHeard = "";  // 最近一次听到的话
+    private volatile boolean cloudPtt = false;  // 云端按住说话进行中
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+
+    /** 云端语音识别回调（后台线程回调，切回主线程处理） */
+    private final CloudAsr.Callback asrCallback = new CloudAsr.Callback() {
+        @Override public void onText(final String text) {
+            ui.post(new Runnable() { @Override public void run() {
+                // 回声抑制：自己正在说话或刚说完 600ms 内，忽略听到的话
+                if (speaking || System.currentTimeMillis() - playEndAt < 600) return;
+                lastHeard = text;
+                lastErr = "";
+                if (cloudPtt) { cloudPtt = false; chat(text); return; }
+                handleHands(text);
+            }});
+        }
+        @Override public void onError(final String msg) {
+            lastErr = msg;
+            ui.post(new Runnable() { @Override public void run() {
+                if (cloudPtt) cloudPtt = false;
+                status(msg);
+            }});
+        }
+    };
     private static final String[] WAKE = {"小黑", "小嘿", "小嗨", "小海"};
     private static final int REQ_MIC = 1;
 
@@ -61,10 +83,15 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         checkSpeech();
     }
 
-    /** 语音自检：本机有没有识别服务 + 麦克风权限 */
+    /** 语音自检：云端识别是否就绪 + 本机识别服务 + 麦克风权限 */
     private void checkSpeech() {
+        if (CloudAsr.configured(this)) {
+            status("云端语音识别已就绪（百度），可以喊\"小黑\"了");
+            ui.postDelayed(() -> status(""), 3000);
+            return;
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status("⚠ 本机没有语音识别服务，语音暂不可用（打字对话正常）");
+            status("⚠ 本机没有语音识别服务。请在 ⚙ 设置里填百度语音 Key 启用云端识别");
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -87,6 +114,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
 
     @Override
     protected void onDestroy() {
+        CloudAsr.stopLoop();
         if (sr != null) sr.destroy();
         if (tts != null) { tts.stop(); tts.shutdown(); }
         super.onDestroy();
@@ -177,12 +205,23 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         micBtn.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_DOWN) {
                 if (handsFree) { toast("免按键模式开启中，先关闭再按键"); return true; }
-                startPtt();
+                if (CloudAsr.configured(this)) {
+                    cloudPtt = true;
+                    face.setEmotion("surprised");
+                    status("正在听…说完松手");
+                    CloudAsr.startPtt(this, asrCallback);
+                } else {
+                    startPtt();
+                }
                 return true;
             }
             if (ev.getAction() == MotionEvent.ACTION_UP
                     || ev.getAction() == MotionEvent.ACTION_CANCEL) {
-                if (pttActive) { pttActive = false; sr.stopListening(); }
+                if (pttActive) { pttActive = false; sr.stopListening(); return true; }
+                if (cloudPtt) {
+                    status("识别中…");
+                    CloudAsr.stopPtt();
+                }
                 return true;
             }
             return false;
@@ -207,8 +246,14 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
             handsBtn.getBackground().setTint(android.graphics.Color.parseColor(
                     handsFree ? "#6C5CE7" : "#241D3F"));
             if (handsFree) {
-                startListening("聆听中…喊\"小黑\"唤醒我");
+                if (CloudAsr.configured(this)) {
+                    status("聆听中…喊\"小黑\"唤醒我（云端识别）");
+                    CloudAsr.startLoop(this, asrCallback);
+                } else {
+                    startListening("聆听中…喊\"小黑\"唤醒我");
+                }
             } else {
+                if (CloudAsr.configured(this)) CloudAsr.stopLoop();
                 sr.cancel();
                 statusText.setText("按住 🎤 说话，或开启免按键模式");
             }
@@ -240,13 +285,21 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         EditText etModel = new EditText(this);
         etModel.setHint("模型名（如 deepseek-chat）");
         etModel.setText(LlmClient.model(this));
+        EditText etBk = new EditText(this);
+        etBk.setHint("百度语音 API Key（云端识别用）");
+        etBk.setText(LlmClient.prefs(this).getString("baidu_key", ""));
+        EditText etBs = new EditText(this);
+        etBs.setHint("百度语音 Secret Key");
+        etBs.setText(LlmClient.prefs(this).getString("baidu_secret", ""));
         box.addView(tv("#8A80B8", 11));
         box.addView(etBase);
         box.addView(etKey);
         box.addView(etModel);
+        box.addView(etBk);
+        box.addView(etBs);
         TextView hint = tv("#FFCF7D", 11);
         hint.setGravity(Gravity.LEFT);
-        hint.setText("推荐免费方案：智谱 glm-4-flash\n地址：https://open.bigmodel.cn/api/paas/v4\n模型：glm-4-flash");
+        hint.setText("大模型（必填）：智谱 glm-4-flash 免费\n地址：https://open.bigmodel.cn/api/paas/v4\n模型：glm-4-flash\n\n语音识别（推荐云端）：百度智能云 console.bce.baidu.com\n→ 领取免费资源 → 短语音识别\n→ 创建应用 → 把 API Key / Secret Key 填上面");
         box.addView(hint);
 
         new AlertDialog.Builder(this)
@@ -257,6 +310,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
                             .putString("base_url", etBase.getText().toString().trim())
                             .putString("api_key", etKey.getText().toString().trim())
                             .putString("model", etModel.getText().toString().trim())
+                            .putString("baidu_key", etBk.getText().toString().trim())
+                            .putString("baidu_secret", etBs.getText().toString().trim())
                             .apply();
                     toast("已保存");
                 })
@@ -490,8 +545,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v2"
-                : "按住 🎤 说话，或开启免按键模式 · v2";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v3"
+                : "按住 🎤 说话，或开启免按键模式 · v3";
         String info = "";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
         if (!lastErr.isEmpty()) info += " · 语音错误：" + lastErr;
