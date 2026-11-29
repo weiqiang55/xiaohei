@@ -30,7 +30,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
 
     private FaceView face;
     private TextView subtitle, growText, statusText;
-    private Button micBtn, handsBtn, settingsBtn;
+    private Button micBtn, handsBtn;
+    private LinearLayout controlsRow, inputRow, topBar;
 
     private SpeechRecognizer sr;
     private TextToSpeech tts;
@@ -66,6 +67,9 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
                 if (cloudPtt) cloudPtt = false;
                 status(msg);
             }});
+        }
+        @Override public void onInfo(final String msg) {
+            ui.post(new Runnable() { @Override public void run() { status(msg); }});
         }
     };
     private static final String[] WAKE = {"小黑", "小嘿", "小嗨", "小海"};
@@ -137,32 +141,58 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(android.graphics.Color.parseColor("#1A1626"));
-        root.setPadding(dp(12), dp(16), dp(12), dp(14));
+        root.setBackgroundColor(android.graphics.Color.parseColor("#141022"));
+        root.setPadding(dp(10), dp(8), dp(10), dp(12));
         setContentView(root,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // ---- 顶栏：标题居左，⚙ 设置在右上角 ----
+        topBar = new LinearLayout(this);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = tv("#CFC8FF", 15);
+        title.setGravity(Gravity.LEFT);
+        title.setText("🤖 小黑 · 桌面伙伴");
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        title.setLayoutParams(tp);
+        topBar.addView(title);
+        Button gear = new Button(this);
+        gear.setText("⚙");
+        gear.setTextSize(16);
+        gear.setTextColor(0xFFCFC8FF);
+        gear.getBackground().setTint(android.graphics.Color.parseColor("#241D3F"));
+        gear.setPadding(dp(18), 0, dp(18), 0);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gear.setLayoutParams(gp);
+        gear.setOnClickListener(v -> showSettings());
+        topBar.addView(gear);
+        root.addView(topBar);
+
+        // ---- 脸（占满中间全部空间） ----
         face = new FaceView(this);
         root.addView(face, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        subtitle = tv("#CFC8FF", 16);
+        // ---- 字幕与状态（居中，贴在脸下方） ----
+        subtitle = tv("#E8E3FF", 17);
         growText = tv("#8A80B8", 12);
-        statusText = tv("#8A80B8", 12);
+        statusText = tv("#6E63A8", 11);
         root.addView(subtitle);
         root.addView(growText);
         root.addView(statusText);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER);
-        row.setPadding(0, dp(10), 0, 0);
-        row.addView(micBtn());
-        row.addView(handsBtn());
-        row.addView(settingsBtn());
-        root.addView(row);
+        // ---- 按键区（免按键模式下整体隐藏） ----
+        controlsRow = new LinearLayout(this);
+        controlsRow.setGravity(Gravity.CENTER);
+        controlsRow.setPadding(0, dp(10), 0, 0);
+        controlsRow.addView(micBtn());
+        controlsRow.addView(handsBtn());
+        root.addView(controlsRow);
 
-        LinearLayout inputRow = new LinearLayout(this);
+        // ---- 打字输入行 ----
+        inputRow = new LinearLayout(this);
         inputRow.setPadding(0, dp(8), 0, 0);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         EditText textIn = new EditText(this);
@@ -190,7 +220,15 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         inputRow.addView(sendBtn);
         root.addView(inputRow);
 
-        statusText.setText("按住 🎤 说话，或开启免按键模式");
+        statusText.setText("按住 🎤 说话，或开启免按键模式 · v4");
+    }
+
+    /** 免按键模式切换界面：只留脸和状态，隐藏麦克风/输入框 */
+    private void applyImmersive(boolean immersive) {
+        int vis = immersive ? View.GONE : View.VISIBLE;
+        controlsRow.setVisibility(vis);
+        inputRow.setVisibility(vis);
+        topBar.setVisibility(View.VISIBLE);
     }
 
     private Button micBtn() {
@@ -245,6 +283,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
                     : "开启免按键模式（喊小黑）");
             handsBtn.getBackground().setTint(android.graphics.Color.parseColor(
                     handsFree ? "#6C5CE7" : "#241D3F"));
+            applyImmersive(handsFree);
             if (handsFree) {
                 if (CloudAsr.configured(this)) {
                     status("聆听中…喊\"小黑\"唤醒我（云端识别）");
@@ -261,59 +300,50 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         return handsBtn;
     }
 
-    private Button settingsBtn() {
-        settingsBtn = new Button(this);
-        settingsBtn.setText("⚙");
-        settingsBtn.setTextSize(14);
-        settingsBtn.getBackground().setTint(android.graphics.Color.parseColor("#241D3F"));
-        settingsBtn.setOnClickListener(v -> showSettings());
-        return settingsBtn;
-    }
-
-    // ================= 设置（大模型 API） =================
+    // ================= 设置（只填密钥，网址/模型已固化） =================
     private void showSettings() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(10), dp(20), 0);
 
-        EditText etBase = new EditText(this);
-        etBase.setHint("API地址（如 https://api.deepseek.com/v1）");
-        etBase.setText(LlmClient.base(this));
+        TextView t1 = tv("#FFCF7D", 13);
+        t1.setGravity(Gravity.LEFT);
+        t1.setText("① 大模型密钥（智谱 glm-4-flash，免费）");
         EditText etKey = new EditText(this);
-        etKey.setHint("API密钥");
+        etKey.setHint("智谱 API 密钥");
         etKey.setText(LlmClient.key(this));
-        EditText etModel = new EditText(this);
-        etModel.setHint("模型名（如 deepseek-chat）");
-        etModel.setText(LlmClient.model(this));
+
+        TextView t2 = tv("#FFCF7D", 13);
+        t2.setGravity(Gravity.LEFT);
+        t2.setText("② 百度语音识别（免按键唤醒用）");
         EditText etBk = new EditText(this);
-        etBk.setHint("百度语音 API Key（云端识别用）");
+        etBk.setHint("百度语音 API Key");
         etBk.setText(LlmClient.prefs(this).getString("baidu_key", ""));
         EditText etBs = new EditText(this);
         etBs.setHint("百度语音 Secret Key");
         etBs.setText(LlmClient.prefs(this).getString("baidu_secret", ""));
-        box.addView(tv("#8A80B8", 11));
-        box.addView(etBase);
+
+        TextView note = tv("#8A80B8", 11);
+        note.setGravity(Gravity.LEFT);
+        note.setText("大模型网址与模型名已固定（智谱 glm-4-flash），无需填写。\n百度 Key 获取：console.bce.baidu.com → 语音技术 → 应用列表");
+        box.addView(t1);
         box.addView(etKey);
-        box.addView(etModel);
+        box.addView(t2);
         box.addView(etBk);
         box.addView(etBs);
-        TextView hint = tv("#FFCF7D", 11);
-        hint.setGravity(Gravity.LEFT);
-        hint.setText("大模型（必填）：智谱 glm-4-flash 免费\n地址：https://open.bigmodel.cn/api/paas/v4\n模型：glm-4-flash\n\n语音识别（推荐云端）：百度智能云 console.bce.baidu.com\n→ 领取免费资源 → 短语音识别\n→ 创建应用 → 把 API Key / Secret Key 填上面");
-        box.addView(hint);
+        box.addView(note);
 
         new AlertDialog.Builder(this)
-                .setTitle("小黑 · 大模型设置")
+                .setTitle("小黑 · 设置（只需填 3 个密钥）")
                 .setView(box)
                 .setPositiveButton("保存", (d, w) -> {
                     LlmClient.prefs(this).edit()
-                            .putString("base_url", etBase.getText().toString().trim())
                             .putString("api_key", etKey.getText().toString().trim())
-                            .putString("model", etModel.getText().toString().trim())
                             .putString("baidu_key", etBk.getText().toString().trim())
                             .putString("baidu_secret", etBs.getText().toString().trim())
                             .apply();
                     toast("已保存");
+                    checkSpeech();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -545,8 +575,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v3"
-                : "按住 🎤 说话，或开启免按键模式 · v3";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v4"
+                : "按住 🎤 说话，或开启免按键模式 · v4";
         String info = "";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
         if (!lastErr.isEmpty()) info += " · 语音错误：" + lastErr;
