@@ -42,6 +42,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     private volatile boolean pttActive = false;
     private long playEndAt = 0;
     private long activeUntil = 0;
+    private String lastErr = "";    // 最近一次语音识别错误（留在状态栏）
+    private String lastHeard = "";  // 最近一次听到的话
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final String[] WAKE = {"小黑", "小嘿", "小嗨", "小海"};
@@ -342,6 +344,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
             chat(text);
             return;
         }
+        lastHeard = text;
         status("（听到：" + text + "，未唤醒）");
         restartIfFree();
     }
@@ -359,6 +362,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     @Override
     public void onError(int error) {
         String why = errName(error);
+        lastErr = why;
         if (pttActive) {
             pttActive = false;
             status("语音识别失败：" + why);
@@ -485,9 +489,13 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
 
     // ================= 状态显示 =================
     private void status(String s) {
-        statusText.setText(s.isEmpty()
-                ? (handsFree ? "聆听中…喊\"小黑\"唤醒我" : "按住 🎤 说话，或开启免按键模式")
-                : s);
+        if (!s.isEmpty()) { statusText.setText(s); return; }
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v2"
+                : "按住 🎤 说话，或开启免按键模式 · v2";
+        String info = "";
+        if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
+        if (!lastErr.isEmpty()) info += " · 语音错误：" + lastErr;
+        statusText.setText(base + info);
     }
 
     private void refreshGrow() {
