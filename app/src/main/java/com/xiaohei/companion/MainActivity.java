@@ -74,7 +74,14 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         }
     };
     private static final String[] WAKE = {"小黑", "小嘿", "小嗨", "小海"};
+    /** 免按键对话窗口：唤醒后 60 秒内不用再喊名字，每说一句自动续期 */
+    private static final long ACTIVE_MS = 60000;
     private static final int REQ_MIC = 1;
+
+    /** 云端识别可用时，禁用系统语音引擎（荣耀/EMUI 引擎会"装死"并抢占麦克风） */
+    private boolean useCloud() {
+        return CloudAsr.configured(this);
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -353,6 +360,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 语音识别 =================
     private void startListening(String hint) {
         if (busy || speaking) return;
+        if (useCloud()) return;   // 云端模式：麦克风由 CloudAsr 独占，绝不启动系统引擎
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -421,12 +429,13 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         if (matched != null) {
             String rest = text.replace(matched, "").trim();
             rest = rest.replaceAll("^[，。,.!?！？\\s]+|[，。,.!?！？\\s]+$", "");
-            activeUntil = System.currentTimeMillis() + 15000;
+            activeUntil = System.currentTimeMillis() + ACTIVE_MS;
             if (!rest.isEmpty()) { chat(rest); }
             else { respond("happy", "我在呢，请说～"); }
             return;
         }
         if (System.currentTimeMillis() < activeUntil) {
+            activeUntil = System.currentTimeMillis() + ACTIVE_MS;  // 继续对话自动续期
             chat(text);
             return;
         }
@@ -436,7 +445,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     }
 
     private void restartIfFree() {
-        if (handsFree) {
+        if (handsFree && !useCloud()) {   // 云端模式的监听由 CloudAsr 线程持续进行，无需重启
             ui.postDelayed(() -> {
                 if (handsFree && !busy && !speaking) {
                     startListening("聆听中…喊\"小黑\"唤醒我");
@@ -489,7 +498,12 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
 
     // ================= 对话 =================
     private void chat(String text) {
-        if (busy) { status("上一个问题还在想…"); return; }
+        if (busy) {
+            // 正在想上一个问题时又听到新话：续期窗口，等回答完再处理
+            activeUntil = System.currentTimeMillis() + ACTIVE_MS;
+            status("让我把上一个问题想完…");
+            return;
+        }
         busy = true;
         status("思考中…");
         face.setEmotion("neutral");
@@ -556,7 +570,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
                     playEndAt = System.currentTimeMillis();
                     ui.post(() -> face.setTalking(false));
                     ui.postDelayed(() -> {
-                        if (handsFree && !busy && !speaking) {
+                        if (handsFree && !busy && !speaking && !useCloud()) {
                             startListening("聆听中…喊\"小黑\"或继续说");
                         }
                     }, 600);
@@ -576,8 +590,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v4"
-                : "按住 🎤 说话，或开启免按键模式 · v4";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v5"
+                : "按住 🎤 说话，或开启免按键模式 · v5";
         String info = "";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
         if (!lastErr.isEmpty()) info += " · 语音错误：" + lastErr;
@@ -585,9 +599,17 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     }
 
     private void refreshGrow() {
-        growText.setText("Lv." + MemoryStore.level(this) + " " + MemoryStore.title(this)
+        String s = "Lv." + MemoryStore.level(this) + " " + MemoryStore.title(this)
                 + " · 已陪伴 " + MemoryStore.count(this)
-                + " 次 · 记住你 " + MemoryStore.factsCount(this) + " 件事");
+                + " 次 · 记住你 " + MemoryStore.factsCount(this) + " 件事";
+        // 记忆提取排障：没记住任何事且提取出错时，把原因显示出来
+        if (MemoryStore.factsCount(this) == 0) {
+            String ls = LlmClient.prefs(this).getString("learn_status", "");
+            if (ls.startsWith("err")) {
+                s += " · 记忆提取异常：" + ls.substring(3, Math.min(3 + 40, ls.length()));
+            }
+        }
+        growText.setText(s);
     }
 
     private void toast(String s) {
