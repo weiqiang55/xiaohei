@@ -33,7 +33,7 @@ public class CloudAsr {
     private static final int CHUNK = 1600;          // 每块 100ms
     private static final int PRE_CHUNKS = 5;        // 预录 0.5s，防丢字头
     private static final int SILENCE_CHUNKS = 12;   // 静音 1.2s 判定说完
-    private static final int MAX_CHUNKS = 150;      // 单段最长 15s
+    private static final int MAX_CHUNKS = 300;      // 单段最长 30s（百度短语音上限60s内）
     private static final int CAL_CHUNKS = 20;       // 启动后前 2 秒校准环境底噪
 
     private static Thread thread;
