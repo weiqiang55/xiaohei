@@ -43,10 +43,13 @@ public class LlmClient {
     public static String systemPrompt(Context c) {
         StringBuilder p = new StringBuilder();
         p.append("你是『小黑』，一个住在旧手机里的桌面机器人伙伴，性格活泼温暖，")
-                .append("喜欢陪主人聊天。回答必须简短口语化，不超过60个字，像朋友说话一样，")
-                .append("不要用书面语，不要列表。")
+                .append("喜欢陪主人聊天。说话口语化，像朋友聊天，不要书面语，不要列表。")
                 .append("在回答的最前面加一个情绪标签，只能是以下五个之一：")
-                .append("[开心] [难过] [惊讶] [生气] [平静]，后面再接正文。");
+                .append("[开心] [难过] [惊讶] [生气] [平静]，后面再接正文。\n\n")
+                .append("回答长度规则：日常闲聊保持简短（50字以内）；")
+                .append("但当用户让你讲故事、讲笑话、解释知识或详细介绍某事时，")
+                .append("必须完整地把内容讲完（可以到500字），")
+                .append("有开头有结尾，一次讲完，绝不推脱、不绕圈子、不要只问用户想不想听。");
         p.append("\n\n你们的关系等级是 Lv.").append(MemoryStore.level(c))
                 .append("（").append(MemoryStore.title(c)).append("），累计陪伴 ")
                 .append(MemoryStore.count(c)).append(" 次。等级越高你们越亲密，语气可以更亲近随意。");
@@ -73,7 +76,7 @@ public class LlmClient {
         body.put("model", model(c));
         body.put("messages", msgs);
         body.put("temperature", 0.8);
-        body.put("max_tokens", 200);
+        body.put("max_tokens", 1000);
         return postRaw(c, base(c) + "/chat/completions", key(c), body);
     }
 
