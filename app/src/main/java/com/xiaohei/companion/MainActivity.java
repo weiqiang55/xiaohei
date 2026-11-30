@@ -74,8 +74,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         }
     };
     private static final String[] WAKE = {"小黑", "小嘿", "小嗨", "小海"};
-    /** 免按键对话窗口：唤醒后 60 秒内不用再喊名字，每说一句自动续期 */
-    private static final long ACTIVE_MS = 60000;
+    /** 免按键对话窗口：唤醒后 30 秒内不用再喊名字，每说一句自动续期 */
+    private static final long ACTIVE_MS = 30000;
     private static final int REQ_MIC = 1;
 
     /** 云端识别可用时，禁用系统语音引擎（荣耀/EMUI 引擎会"装死"并抢占麦克风） */
@@ -590,8 +590,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v5"
-                : "按住 🎤 说话，或开启免按键模式 · v5";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v6"
+                : "按住 🎤 说话，或开启免按键模式 · v6";
         String info = "";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
         if (!lastErr.isEmpty()) info += " · 语音错误：" + lastErr;
