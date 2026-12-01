@@ -131,6 +131,37 @@ public class MemoryStore {
         return out;
     }
 
+    /**
+     * v7 兜底：从对话流水里挑出用户亲口说过的"自述句"（带"我"的陈述），
+     * 注入系统提示。这样即使大模型深度提取失败、或信息被 10 轮窗口滚掉，
+     * 模型仍能看到用户说过的"我是学做通信的"这类关键自我介绍。
+     */
+    public static synchronized JSONArray recentSelfStatements(Context c, int max) {
+        JSONArray out = new JSONArray();
+        try {
+            File f = file(c, "memory.jsonl");
+            if (!f.exists()) return out;
+            String[] lines = readAll(f).split("\n");
+            java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+            for (int i = lines.length - 1; i >= 0 && out.length() < max; i--) {
+                try {
+                    JSONObject o = new JSONObject(lines[i].trim());
+                    if (!"user".equals(o.optString("role"))) continue;
+                    String t = o.optString("text", "").trim();
+                    if (t.length() < 4 || t.length() > 60) continue;
+                    if (t.indexOf('我') < 0) continue;                 // 必须是自述
+                    if (t.endsWith("？") || t.endsWith("?")) continue; // 跳过问句
+                    if (t.startsWith("小黑")) continue;                // 跳过指令
+                    if (t.contains("帮我") || t.contains("给我")
+                            || t.contains("知不知道") || t.contains("是不是")
+                            || t.contains("吗")) continue;             // 跳过请求/反问
+                    if (seen.add(t)) out.put(t);
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
     // ---------- 亲密度 ----------
     private static JSONObject relationshipDefault() {
         try {
@@ -210,7 +241,7 @@ public class MemoryStore {
         }
     }
 
-    /** 本地正则提取：姓名 / 喜欢 / 职业 / 居住地等高频自我介绍 */
+    /** 本地正则提取：姓名 / 喜欢 / 职业 / 专业 / 居住地等高频自我介绍（v7 扩充） */
     private static void localExtract(Context c, String t) {
         if (t == null || t.length() < 2) return;
         try {
@@ -225,10 +256,24 @@ public class MemoryStore {
                     .matcher(t);
             if (m.find()) addFact(c, "用户喜欢" + m.group(1));
 
+            // v7 扩充：我是学做通信的 / 我学通信的 / 我在学X / 我搞X的 / 我干X的 / 我从事X
             m = java.util.regex.Pattern
-                    .compile("(?:我是做|我在做|我的工作是)([^。！？，,.!?\\s]{1,15})")
+                    .compile("我(?:是|在)?(?:学做|学习|学|读|做|搞|干|主修|专攻|从事)"
+                            + "([^。！？，,.!?\\s的]{1,15})")
                     .matcher(t);
-            if (m.find()) addFact(c, "用户的工作：" + m.group(1));
+            if (m.find()) addFact(c, "用户的职业/专业：" + m.group(1));
+
+            // v7 扩充：我的专业是X / 我学的是X / 我是X专业的
+            m = java.util.regex.Pattern
+                    .compile("(?:我的专业是|我学的是)([^。！？，,.!?\\s]{1,15})")
+                    .matcher(t);
+            if (m.find()) addFact(c, "用户的专业：" + m.group(1));
+            else {
+                m = java.util.regex.Pattern
+                        .compile("我是([^。！？，,.!?\\s]{1,10})专业的")
+                        .matcher(t);
+                if (m.find()) addFact(c, "用户的专业：" + m.group(1));
+            }
 
             m = java.util.regex.Pattern
                     .compile("我在([^。！？，,.!?\\s]{1,10})工作")
