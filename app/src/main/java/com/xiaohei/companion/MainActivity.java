@@ -228,7 +228,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         inputRow.addView(sendBtn);
         root.addView(inputRow);
 
-        statusText.setText("按住 🎤 说话，或开启免按键模式 · v7");
+        statusText.setText("按住 🎤 说话，或开启免按键模式 · v8");
     }
 
     /** 免按键模式切换界面：只留脸和状态，隐藏麦克风/输入框 */
@@ -590,8 +590,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v7"
-                : "按住 🎤 说话，或开启免按键模式 · v7";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v8"
+                : "按住 🎤 说话，或开启免按键模式 · v8";
         String info = "";
         if (LlmClient.lastSearchUsed) info += " · 上一句已联网";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";
