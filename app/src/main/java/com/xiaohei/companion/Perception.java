@@ -13,7 +13,7 @@ import android.media.FaceDetector;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
-import android.view.SurfaceTexture;
+import android.graphics.SurfaceTexture;
 
 /**
  * 阶段1·手机感知层：前置摄像头人脸检测 + 加速度计摇一摇 + 光线明暗。
