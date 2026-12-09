@@ -30,6 +30,8 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity implements RecognitionListener, TextToSpeech.OnInitListener {
 
     private FaceView face;
+    private Perception perception;
+    private volatile boolean faceSeen = false;
     private TextView subtitle, growText, statusText;
     private Button micBtn, handsBtn;
     private LinearLayout controlsRow, inputRow, topBar;
@@ -77,6 +79,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     /** 免按键对话窗口：唤醒后 30 秒内不用再喊名字，每说一句自动续期 */
     private static final long ACTIVE_MS = 30000;
     private static final int REQ_MIC = 1;
+    private static final int REQ_CAMERA_SENSORS = 2;
 
     /** 云端识别可用时，禁用系统语音引擎（荣耀/EMUI 引擎会"装死"并抢占麦克风） */
     private boolean useCloud() {
@@ -93,6 +96,75 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         refreshGrow();
         if (LlmClient.key(this).isEmpty()) showSettings();
         checkSpeech();
+        initPerception();
+    }
+
+    /** 阶段1·感知：看不到人时只留眼神游移，看到人会看向对方；摇一摇眨眼；天黑道晚安 */
+    private void initPerception() {
+        perception = new Perception(this, new Perception.Listener() {
+            @Override public void onFace(boolean present, final float nx, final float ny) {
+                if (present) {
+                    if (!faceSeen && !busy && !speaking) {
+                        face.setEmotion("happy");   // 看到人：开心一下
+                    }
+                    faceSeen = true;
+                    face.lookAt(nx, ny);            // 眼睛看向人脸
+                } else {
+                    if (faceSeen) face.stopLook();  // 人走开：恢复游移
+                    faceSeen = false;
+                }
+            }
+            @Override public void onShake() {
+                ui.post(() -> {
+                    if (busy || speaking) return;
+                    face.wink();
+                    face.setEmotion("surprised");
+                    speakLocal("哎哟，别摇我啦～");
+                });
+            }
+            @Override public void onLight(boolean dark) {
+                ui.post(() -> {
+                    if (busy || speaking) return;
+                    face.wink();
+                    if (dark) { face.setEmotion("sad"); speakLocal("天黑啦，记得开灯哦"); }
+                    else { face.setEmotion("happy"); speakLocal("天亮啦，早上好～"); }
+                });
+            }
+            @Override public void onError(final String msg) {
+                ui.post(() -> perceptionNote(msg));
+            }
+        });
+        // 摄像头与传感器权限：一次性申请；拒绝也能用传感器（摇一摇/光线）
+        if (checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_SENSORS);
+        } else {
+            perception.start();
+        }
+    }
+
+    /** 感知提示：显示在状态栏，2 秒后回到默认文案（不打断正常语音状态） */
+    private void perceptionNote(String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        statusText.setText("👁 " + msg);
+        ui.postDelayed(() -> {
+            if (!busy && !speaking) status("");
+        }, 2200);
+    }
+
+    /** 感知层的固定台词：直接念，不走大模型，省流量也不打断对话链 */
+    private void speakLocal(String text) {
+        subtitle.setText(text);
+        status("");
+        if (ttsReady) {
+            speaking = true;
+            face.setTalking(true);
+            Bundle params = new Bundle();
+            params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "perc");
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "perc");
+        } else {
+            ui.postDelayed(() -> subtitle.setText(""), 2200);
+        }
     }
 
     /** 语音自检：云端识别是否就绪 + 本机识别服务 + 麦克风权限 */
@@ -121,11 +193,33 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
             } else {
                 status("⚠ 未允许麦克风：请到 系统设置→应用管理→小黑→权限 里开启");
             }
+        } else if (code == REQ_CAMERA_SENSORS) {
+            boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            // 传感器不需要该权限，无论如何都启动（只是没摄像头时看不到人）
+            if (perception != null) perception.start();
+            status(ok ? "眼睛已就绪，我能看见你啦" : "未允许摄像头：摇一摇/光线仍可用，看人需在权限里开摄像头");
+            ui.postDelayed(() -> { if (!busy && !speaking) status(""); }, 2600);
         }
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (perception != null && checkSelfPermission(Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED) {
+            perception.start();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (perception != null) perception.stop();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (perception != null) perception.stop();
         CloudAsr.stopLoop();
         if (sr != null) sr.destroy();
         if (tts != null) { tts.stop(); tts.shutdown(); }
@@ -228,7 +322,7 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
         inputRow.addView(sendBtn);
         root.addView(inputRow);
 
-        statusText.setText("按住 🎤 说话，或开启免按键模式 · v8");
+        statusText.setText("按住 🎤 说话，或开启免按键模式 · v9");
     }
 
     /** 免按键模式切换界面：只留脸和状态，隐藏麦克风/输入框 */
@@ -590,8 +684,8 @@ public class MainActivity extends Activity implements RecognitionListener, TextT
     // ================= 状态显示 =================
     private void status(String s) {
         if (!s.isEmpty()) { statusText.setText(s); return; }
-        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v8"
-                : "按住 🎤 说话，或开启免按键模式 · v8";
+        String base = handsFree ? "聆听中…喊\"小黑\"唤醒我 · v9"
+                : "按住 🎤 说话，或开启免按键模式 · v9";
         String info = "";
         if (LlmClient.lastSearchUsed) info += " · 上一句已联网";
         if (!lastHeard.isEmpty()) info += " · 听到过：「" + lastHeard + "」";

@@ -100,6 +100,10 @@ public class FaceView extends View {
     private float lookTX = 0, lookTY = 0;
     private long nextLookAt = 0;
 
+    // 感知层：看到人脸时临时锁定眼神，stopLook() 后恢复随机游移
+    private volatile boolean lookLocked = false;
+    private volatile float lockedX = 0, lockedY = 0;
+
     private final Handler h = new Handler(Looper.getMainLooper());
 
     // 背景星点：x, y0, 半径, 速度, 相位
@@ -121,7 +125,11 @@ public class FaceView extends View {
             if (lastFrame == 0) lastFrame = now;
             float dt = Math.min(80f, (float) (now - lastFrame));
             lastFrame = now;
-            if (now >= nextLookAt) {
+            if (lookLocked) {
+                // 跟随人脸：nx/ny 已在 [-1,1]，放大到与随机游移相同的像素量级
+                lookTX = lockedX * 9f;
+                lookTY = lockedY * 5f;
+            } else if (now >= nextLookAt) {
                 lookTX = (float) (Math.random() * 18 - 9);
                 lookTY = (float) (Math.random() * 9 - 4);
                 nextLookAt = now + 1400 + (long) (Math.random() * 3000);
@@ -306,6 +314,25 @@ public class FaceView extends View {
     public void setTalking(boolean t) {
         talking = t;
         if (!t) phase = 0f;
+        postInvalidate();
+    }
+
+    /** 让眼睛看向某方向（nx/ny ∈ [-1,1]），感知层调用 */
+    public void lookAt(float nx, float ny) {
+        lockedX = nx;
+        lockedY = ny;
+        lookLocked = true;
+    }
+
+    /** 恢复自动眼神游移 */
+    public void stopLook() {
+        lookLocked = false;
+        nextLookAt = 0;
+    }
+
+    /** 主动眨一下眼（感知层彩蛋用） */
+    public void wink() {
+        blinkStart = System.currentTimeMillis();
         postInvalidate();
     }
 
